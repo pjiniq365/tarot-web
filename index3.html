@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tarot — Shuffle</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    :root {
+      --card-w: 110px;
+      --card-h: 188px;
+      --back-blur: 2.8px;
+      --back-opacity: 0.72;
+      --card-glow-color: rgba(212, 175, 110, 0.72);
+      --card-glow-soft: rgba(212, 175, 110, 0.34);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #000000;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      position: relative;
+    }
+
+    #loading {
+      position: fixed;
+      inset: 0;
+      background: #000000;
+      color: rgba(255, 255, 255, 0.85);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      letter-spacing: 0.14em;
+      text-shadow: 0 0 14px rgba(255, 255, 255, 0.45);
+      z-index: 999;
+      transition: opacity 0.8s ease;
+    }
+
+    #controls {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      display: flex;
+      gap: 8px;
+      z-index: 450;
+    }
+
+    #controls button {
+      background: rgba(0, 0, 0, 0.82);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.7);
+      padding: 7px 14px;
+      font-size: 13px;
+      cursor: pointer;
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.18);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease;
+    }
+
+    #controls button:hover:not(:disabled) {
+      border-color: #ffffff;
+      box-shadow: 0 0 18px rgba(255, 255, 255, 0.38);
+    }
+
+    #controls button:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+
+    #table {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 10;
+    }
+
+    .card {
+      position: absolute;
+      width: var(--card-w);
+      height: var(--card-h);
+      cursor: pointer;
+      opacity: 0;
+      transform-style: preserve-3d;
+      transition:
+        left 0.72s cubic-bezier(0.22, 1, 0.36, 1),
+        top 0.72s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 1.1s ease,
+        box-shadow 0.3s ease;
+      user-select: none;
+    }
+
+    .card.shown {
+      opacity: 1;
+    }
+
+    .card.scattered:not(.shuffling) {
+      transition:
+        transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 1.1s ease,
+        box-shadow 0.3s ease;
+    }
+
+    .card.hovered {
+      z-index: 420 !important;
+    }
+
+    .card.picked {
+      box-shadow:
+        0 0 18px var(--card-glow-color),
+        0 0 38px var(--card-glow-soft);
+    }
+
+    .card-inner {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      transform-style: preserve-3d;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .card.flipped .card-inner {
+      transform: rotateY(180deg);
+    }
+
+    .card.flipped.reversed .card-front img {
+      transform: rotate(180deg);
+    }
+
+    .card-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      overflow: hidden;
+    }
+
+    .card-back {
+      background: #000000;
+    }
+
+    .card-back img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      display: block;
+      filter: blur(var(--back-blur));
+      opacity: var(--back-opacity);
+      transform: scale(1.05);
+    }
+
+    .card-front {
+      transform: rotateY(180deg);
+      background: #000000;
+    }
+
+    .card-front img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">🁢 🁢 🁢 🁢.....</div>
+
+  <div id="controls">
+    <button id="shuffle-btn" type="button">카드 섞기</button>
+    <button id="gather-btn" type="button">다시 모으기</button>
+  </div>
+
+  <div id="table"></div>
+
+  <script>
+    const PDF_PATH = "./844424862-Smith-Waite-Centennial-Tarot-DECK-COMPLETO.pdf";
+    const BACK_IMAGE_PATH = "./2938ffd736021f84a792f39092abfff18ed03323b63dc8197c819d0f48c75227_800x.png.avif";
+
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+    const table = document.getElementById("table");
+    const loading = document.getElementById("loading");
+    const shuffleBtn = document.getElementById("shuffle-btn");
+    const gatherBtn = document.getElementById("gather-btn");
+
+    let cards = [];
+    let isShuffling = false;
+    let hasScatteredOnce = false;
+    let hoveredCard = null;
+
+    function wait(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function getDeckOrigin() {
+      const cardW = 110;
+      const cardH = 188;
+      const cx = table.clientWidth / 2 - cardW / 2;
+      const cy = Math.max(120, table.clientHeight / 2 - cardH / 2);
+      return { cx, cy };
+    }
+
+    function applyCardScaleTransform(card, baseDeg, isHovered) {
+      const hoverScale = isHovered ? 1.28 : 1;
+      card.style.transform = `rotate(${baseDeg}deg) scale(${hoverScale})`;
+    }
+
+    function createCardElement(index, imgUrl) {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.dataset.index = index;
+      card.style.zIndex = index + 1;
+
+      card.innerHTML = `
+        <div class="card-inner">
+          <div class="card-face card-back">
+            <img src="${BACK_IMAGE_PATH}" alt="" draggable="false" />
+          </div>
+          <div class="card-face card-front">
+            <img src="${imgUrl}" alt="" draggable="false" />
+          </div>
+        </div>
+      `;
+
+      card.addEventListener("pointerenter", () => {
+        if (isShuffling) return;
+        hoveredCard = card;
+        card.classList.add("hovered");
+        applyCardScaleTransform(card, parseFloat(card.dataset.baseDeg) || 0, true);
+      });
+
+      card.addEventListener("pointerleave", () => {
+        if (hoveredCard === card) hoveredCard = null;
+        card.classList.remove("hovered");
+        applyCardScaleTransform(card, parseFloat(card.dataset.baseDeg) || 0, false);
+      });
+
+      card.addEventListener("click", () => {
+        if (isShuffling) return;
+        card.classList.add("picked");
+        if (!card.classList.contains("flipped") && Math.random() < 0.5) {
+          card.classList.add("reversed");
+        }
+        card.classList.toggle("flipped");
+      });
+
+      table.appendChild(card);
+      cards.push(card);
+    }
+
+    function gatherDeckToCenter() {
+      hasScatteredOnce = false;
+      const { cx, cy } = getDeckOrigin();
+      cards.forEach((card, i) => {
+        card.classList.remove("scattered", "flipped", "reversed", "picked");
+        const microX = (Math.random() - 0.5) * 3;
+        const microY = -Math.min(16, i * 0.2) + (Math.random() - 0.5) * 2;
+        const microDeg = (Math.random() - 0.5) * 2.5;
+        card.dataset.baseDeg = String(microDeg);
+        card.style.left = `${cx + microX}px`;
+        card.style.top = `${cy + microY}px`;
+        card.style.transform = `rotate(${microDeg}deg)`;
+        card.style.zIndex = i + 1;
+      });
+    }
+
+    function scatterAcrossViewport() {
+      const w = table.clientWidth;
+      const h = table.clientHeight;
+      const cardW = 110;
+      const cardH = 188;
+      const minY = 64;
+
+      const order = [...cards].sort(() => Math.random() - 0.5);
+      order.forEach((card, i) => {
+        const t = i / Math.max(1, order.length);
+        const x = 14 + Math.random() * Math.max(10, w - cardW - 28);
+        const wave = Math.sin(t * Math.PI * 4) * 52;
+        const rawY = minY + Math.random() * Math.max(12, h - cardH - minY - 14) + wave;
+        const y = Math.max(minY, Math.min(h - cardH - 12, rawY));
+        const deg = (Math.random() - 0.5) * 90;
+
+        card.classList.add("scattered");
+        card.dataset.baseX = String(x);
+        card.dataset.baseY = String(y);
+        card.dataset.baseDeg = String(deg);
+        card.dataset.floatPhase = String(Math.random() * Math.PI * 2);
+        card.dataset.floatSpeed = String(0.0011 + Math.random() * 0.0012);
+        card.dataset.floatAmpX = String(5 + Math.random() * 9);
+        card.dataset.floatAmpY = String(6 + Math.random() * 11);
+        card.dataset.floatRot = String(2 + Math.random() * 4.5);
+
+        card.style.left = `${x}px`;
+        card.style.top = `${y}px`;
+        applyCardScaleTransform(card, deg, hoveredCard === card);
+        card.style.zIndex = i + 1;
+      });
+    }
+
+    function animateFloatingCards(now) {
+      if (hasScatteredOnce && !isShuffling) {
+        for (let i = 0; i < cards.length; i++) {
+          const card = cards[i];
+          if (card.classList.contains("shuffling")) continue;
+
+          const baseX = parseFloat(card.dataset.baseX);
+          const baseY = parseFloat(card.dataset.baseY);
+          const baseDeg = parseFloat(card.dataset.baseDeg) || 0;
+          if (Number.isNaN(baseX) || Number.isNaN(baseY)) continue;
+
+          const phase = parseFloat(card.dataset.floatPhase) || 0;
+          const speed = parseFloat(card.dataset.floatSpeed) || 0.0015;
+          const ampX = parseFloat(card.dataset.floatAmpX) || 6;
+          const ampY = parseFloat(card.dataset.floatAmpY) || 8;
+          const ampRot = parseFloat(card.dataset.floatRot) || 3;
+
+          const dx = Math.sin(now * speed + phase) * ampX;
+          const dy = Math.cos(now * speed * 0.85 + phase * 1.3) * ampY;
+          const dr = Math.sin(now * speed * 0.7 + phase) * ampRot;
+
+          card.style.left = `${baseX + dx}px`;
+          card.style.top = `${baseY + dy}px`;
+          applyCardScaleTransform(card, baseDeg + dr, hoveredCard === card);
+        }
+      }
+      requestAnimationFrame(animateFloatingCards);
+    }
+    requestAnimationFrame(animateFloatingCards);
+
+    async function moveHinduPass(activeCards, cx, cy) {
+      const chunkCount = 4 + Math.floor(Math.random() * 2);
+      const chunkSize = Math.ceil(activeCards.length / chunkCount);
+
+      for (let c = 0; c < chunkCount; c++) {
+        const start = c * chunkSize;
+        const slice = activeCards.slice(start, start + chunkSize);
+        const dir = c % 2 === 0 ? 1 : -1;
+
+        slice.forEach((card, idx) => {
+          card.style.zIndex = 200 + c * 40 + idx;
+          card.style.left = `${cx + dir * (40 + Math.random() * 28)}px`;
+          card.style.top = `${cy - 36 - idx * 0.6 + (Math.random() - 0.5) * 12}px`;
+          card.style.transform = `rotate(${dir * (5 + Math.random() * 7)}deg)`;
+        });
+        await wait(220);
+
+        slice.forEach((card, idx) => {
+          card.style.left = `${cx + (Math.random() - 0.5) * 12}px`;
+          card.style.top = `${cy + (Math.random() - 0.5) * 12 - idx * 0.25}px`;
+          card.style.transform = `rotate(${(Math.random() - 0.5) * 8}deg)`;
+        });
+        await wait(220);
+      }
+    }
+
+    async function moveRiffleWeave(activeCards, cx, cy) {
+      const half = Math.ceil(activeCards.length / 2);
+      const leftHalf = activeCards.slice(0, half);
+      const rightHalf = activeCards.slice(half);
+
+      leftHalf.forEach((card, i) => {
+        card.style.left = `${cx - 95 - Math.random() * 16}px`;
+        card.style.top = `${cy + (Math.random() - 0.5) * 20}px`;
+        card.style.transform = `rotate(${-9 - Math.random() * 6}deg)`;
+        card.style.zIndex = 50 + i;
+      });
+
+      rightHalf.forEach((card, i) => {
+        card.style.left = `${cx + 95 + Math.random() * 16}px`;
+        card.style.top = `${cy + (Math.random() - 0.5) * 20}px`;
+        card.style.transform = `rotate(${9 + Math.random() * 6}deg)`;
+        card.style.zIndex = 120 + i;
+      });
+
+      await wait(420);
+
+      const maxLen = Math.max(leftHalf.length, rightHalf.length);
+      for (let i = 0; i < maxLen; i += 3) {
+        const batch = [...leftHalf.slice(i, i + 3), ...rightHalf.slice(i, i + 3)];
+        batch.forEach((card, bIdx) => {
+          card.style.zIndex = 220 + i + bIdx;
+          card.style.left = `${cx + (Math.random() - 0.5) * 16}px`;
+          card.style.top = `${cy + (Math.random() - 0.5) * 16}px`;
+          card.style.transform = `rotate(${(Math.random() - 0.5) * 10}deg)`;
+        });
+        await wait(100);
+      }
+
+      await wait(220);
+    }
+
+    async function moveTableWash(activeCards, cx, cy) {
+      for (let step = 0; step < 3; step++) {
+        activeCards.forEach((card, i) => {
+          const angle = (i / activeCards.length) * Math.PI * 2 + step * 1.15;
+          const radiusX = 55 + Math.random() * 110;
+          const radiusY = 30 + Math.random() * 65;
+          const x = cx + Math.cos(angle) * radiusX;
+          const y = cy + Math.sin(angle) * radiusY;
+          const deg = (Math.random() - 0.5) * 65;
+
+          card.style.left = `${x}px`;
+          card.style.top = `${y}px`;
+          card.style.transform = `rotate(${deg}deg)`;
+          card.style.zIndex = ((i + step * 13) % activeCards.length) + 20;
+        });
+        await wait(320);
+      }
+    }
+
+    async function shuffleDeck() {
+      if (isShuffling || cards.length === 0) return;
+      isShuffling = true;
+      shuffleBtn.disabled = true;
+      gatherBtn.disabled = true;
+
+      const activeCards = [...cards];
+      activeCards.forEach((c) => {
+        c.classList.remove("scattered");
+        c.classList.add("shuffling");
+      });
+      activeCards.sort(() => Math.random() - 0.5);
+
+      const { cx, cy } = getDeckOrigin();
+      const moves = [moveHinduPass, moveRiffleWeave, moveTableWash];
+      const firstMove = moves[Math.floor(Math.random() * moves.length)];
+      let secondMove = moves[Math.floor(Math.random() * moves.length)];
+      if (secondMove === firstMove && Math.random() < 0.7) {
+        secondMove = moves[(moves.indexOf(firstMove) + 1) % moves.length];
+      }
+
+      await firstMove(activeCards, cx, cy);
+      if (Math.random() < 0.75) {
+        await secondMove(activeCards, cx, cy);
+      }
+
+      hasScatteredOnce = true;
+      scatterAcrossViewport();
+
+      await wait(720);
+      activeCards.forEach((c) => c.classList.remove("shuffling"));
+      isShuffling = false;
+      shuffleBtn.disabled = false;
+      gatherBtn.disabled = false;
+    }
+
+    async function loadDeckAndShuffle() {
+      try {
+        const pdf = await pdfjsLib.getDocument(PDF_PATH).promise;
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const viewport = page.getViewport({ scale: 0.7 });
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: ctx, viewport }).promise;
+          createCardElement(i - 1, canvas.toDataURL("image/jpeg", 0.85));
+        }
+
+        gatherDeckToCenter();
+
+        loading.style.opacity = "0";
+        setTimeout(() => {
+          loading.style.display = "none";
+        }, 700);
+
+        for (let i = 0; i < cards.length; i++) {
+          cards[i].classList.add("shown");
+          if (i % 4 === 0) await wait(20);
+        }
+
+        await wait(350);
+        await shuffleDeck();
+      } catch (err) {
+        loading.textContent = "PDF 로드 실패";
+        console.error(err);
+      }
+    }
+
+    shuffleBtn.addEventListener("click", shuffleDeck);
+    gatherBtn.addEventListener("click", () => {
+      if (!isShuffling) gatherDeckToCenter();
+    });
+    window.addEventListener("resize", () => {
+      if (!isShuffling && hasScatteredOnce) {
+        scatterAcrossViewport();
+      } else if (!isShuffling) {
+        gatherDeckToCenter();
+      }
+    });
+
+    loadDeckAndShuffle();
+  </script>
+</body>
+</html>

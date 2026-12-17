@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tarot — Memory</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #000000;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      position: relative;
+      user-select: none;
+    }
+
+    #prologue-memory-stage {
+      position: fixed;
+      inset: 0 0 100px 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 120;
+      transition: opacity 0.6s ease;
+    }
+
+    body.phase-trail #prologue-memory-stage,
+    body.phase-monitor #prologue-memory-stage,
+    body.phase-ending #prologue-memory-stage {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .prologue-recall-item {
+      position: absolute;
+      max-width: min(440px, 80vw);
+      line-height: 1.55;
+      font-size: clamp(16px, 1.4vw, 20px);
+      letter-spacing: -0.01em;
+      word-break: break-word;
+      color: #ffffff;
+      opacity: 0;
+      filter: blur(2px);
+      cursor: pointer;
+      pointer-events: auto;
+      text-shadow:
+        0 0 8px rgba(255, 255, 255, 0.72),
+        0 0 22px rgba(255, 255, 255, 0.34),
+        0 2px 10px rgba(0, 0, 0, 0.9);
+      transform: translate3d(0, 8px, 0);
+      transition:
+        opacity 0.65s ease,
+        filter 0.65s ease,
+        transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .prologue-recall-item.visible {
+      opacity: 0.92;
+      filter: blur(0px);
+      transform: translate3d(0, 0, 0);
+    }
+
+    .prologue-recall-item.dismissed {
+      opacity: 0 !important;
+      filter: blur(8px) !important;
+      transform: translate3d(0, -10px, 0) scale(0.96) !important;
+      pointer-events: none;
+    }
+
+    #empty-memory-note {
+      position: fixed;
+      top: 44%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 16px;
+      color: rgba(255, 255, 255, 0.45);
+      letter-spacing: 0.02em;
+      pointer-events: none;
+      display: none;
+      z-index: 110;
+    }
+
+    body.phase-trail #empty-memory-note,
+    body.phase-monitor #empty-memory-note,
+    body.phase-ending #empty-memory-note {
+      display: none !important;
+    }
+
+    #bottom-action-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 34px;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 460;
+      transition: opacity 0.5s ease, transform 0.5s ease;
+    }
+
+    body.phase-trail #bottom-action-bar,
+    body.phase-monitor #bottom-action-bar,
+    body.phase-ending #bottom-action-bar {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(10px);
+    }
+
+    .action-btn {
+      background: rgba(0, 0, 0, 0.88);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.72);
+      padding: 9px 20px;
+      font-size: 13.5px;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      cursor: pointer;
+      box-shadow: 0 0 14px rgba(255, 255, 255, 0.22);
+      transition:
+        background 0.22s ease,
+        border-color 0.22s ease,
+        box-shadow 0.22s ease,
+        transform 0.2s ease;
+    }
+
+    .action-btn:hover {
+      background: rgba(255, 255, 255, 0.15);
+      border-color: #ffffff;
+      box-shadow: 0 0 22px rgba(255, 255, 255, 0.45);
+      transform: translateY(-2px);
+    }
+
+    /* 마우스 동선을 따라 부드럽게 뭉친 채 짧게 늘어지는 커서 glow 레이어 */
+    #cursor-glow-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 480;
+      display: none;
+    }
+
+    body.phase-trail #cursor-glow-layer,
+    body.phase-monitor #cursor-glow-layer,
+    body.phase-ending #cursor-glow-layer {
+      display: block;
+    }
+
+    .cursor-glow-particle {
+      position: fixed;
+      border-radius: 999px;
+      pointer-events: none;
+      transform-origin: center center;
+      background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0.32) 25%,
+        rgba(255, 255, 255, 0.72) 65%,
+        rgba(255, 255, 255, 0.25) 100%
+      );
+      box-shadow:
+        0 0 12px rgba(255, 255, 255, 0.35),
+        0 0 24px rgba(255, 255, 255, 0.16);
+      filter: blur(2.2px);
+      transition: opacity 1.15s ease-out;
+    }
+
+    /* 10초 후 중앙에 더 뿌연 상태 -> 은은하게 뿌연 상태로 전환 */
+    #monitor-stage {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 420;
+      pointer-events: none;
+    }
+
+    body.phase-monitor #monitor-stage {
+      display: flex;
+      pointer-events: auto;
+    }
+
+    #crt-monitor-img {
+      max-width: min(32vw, 220px);
+      max-height: 34vh;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      cursor: pointer;
+      opacity: 0;
+      filter: blur(14px);
+      transform: scale(0.94);
+      transition:
+        opacity 1.9s ease,
+        filter 2.8s cubic-bezier(0.22, 1, 0.36, 1),
+        transform 2.8s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #crt-monitor-img.revealed {
+      opacity: 0.96;
+      filter: blur(3.2px);
+      transform: scale(1);
+    }
+
+    #crt-monitor-img.revealed:hover {
+      opacity: 1;
+      filter: blur(1.8px);
+      transform: scale(1.04);
+    }
+
+    /* 모니터 클릭 후 빈 검정 화면 중앙 glow 문구 */
+    #ending-message-stage {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      pointer-events: none;
+      z-index: 500;
+    }
+
+    body.phase-ending #ending-message-stage {
+      display: flex;
+    }
+
+    #ending-glow-text {
+      font-size: clamp(18px, 2vw, 26px);
+      line-height: 1.6;
+      letter-spacing: 0.02em;
+      color: #ffffff;
+      text-align: center;
+      opacity: 0;
+      filter: blur(6px);
+      transform: translateY(8px);
+      text-shadow:
+        0 0 10px rgba(255, 255, 255, 0.85),
+        0 0 24px rgba(255, 255, 255, 0.55),
+        0 0 46px rgba(255, 255, 255, 0.28);
+      transition:
+        opacity 1.4s ease,
+        filter 1.4s ease,
+        transform 1.4s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #ending-glow-text.visible {
+      opacity: 1;
+      filter: blur(0px);
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div id="prologue-memory-stage"></div>
+  <div id="empty-memory-note">처음 1분 동안 남긴 기록이 아직 없습니다.</div>
+
+  <div id="bottom-action-bar">
+    <button id="really-btn" class="action-btn" type="button">정말요?</button>
+    <button id="story-btn" class="action-btn" type="button">그런 사연이 있었군요...</button>
+  </div>
+
+  <div id="cursor-glow-layer"></div>
+
+  <div id="monitor-stage">
+    <img id="crt-monitor-img" src="./crt-monitor.png" alt="CRT Monitor" draggable="false" />
+  </div>
+
+  <div id="ending-message-stage">
+    <div id="ending-glow-text">언젠간 또 다른 말을 건네길 바라며...</div>
+  </div>
+
+  <script>
+    const STORAGE_KEY_TEXTS = "tarot_recorded_texts_v1";
+    const TRAIL_DURATION_MS = 10000;
+
+    const stage = document.getElementById("prologue-memory-stage");
+    const emptyNote = document.getElementById("empty-memory-note");
+    const reallyBtn = document.getElementById("really-btn");
+    const storyBtn = document.getElementById("story-btn");
+    const cursorGlowLayer = document.getElementById("cursor-glow-layer");
+    const monitorStage = document.getElementById("monitor-stage");
+    const crtMonitorImg = document.getElementById("crt-monitor-img");
+    const endingGlowText = document.getElementById("ending-glow-text");
+
+    let sequenceStarted = false;
+    let trailTimeout = null;
+    let pointerPos = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    let prevPointerPos = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    let pointerVel = { vx: 0, vy: 0 };
+    let lastSpawnTime = 0;
+    const activeParticles = [];
+
+    function isTrailAndMonitorActive() {
+      return (
+        document.body.classList.contains("phase-trail") ||
+        document.body.classList.contains("phase-monitor") ||
+        document.body.classList.contains("phase-ending")
+      );
+    }
+
+    function removeWhiteBackgroundFromMonitor() {
+      const rawSrc = crtMonitorImg.getAttribute("src");
+      if (!rawSrc) return;
+
+      const probe = new Image();
+      probe.crossOrigin = "anonymous";
+      probe.src = rawSrc;
+      probe.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = probe.naturalWidth || probe.width;
+          canvas.height = probe.naturalHeight || probe.height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(probe, 0, 0);
+
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const data = imgData.data;
+
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const minChannel = Math.min(r, g, b);
+            const maxChannel = Math.max(r, g, b);
+
+            if (minChannel > 234 && maxChannel - minChannel < 22) {
+              data[i + 3] = 0;
+            } else if (minChannel > 215 && maxChannel - minChannel < 18) {
+              const fade = Math.max(0, Math.min(1, (234 - minChannel) / 19));
+              data[i + 3] = Math.round(data[i + 3] * fade);
+            }
+          }
+
+          ctx.putImageData(imgData, 0, 0);
+          crtMonitorImg.src = canvas.toDataURL("image/png");
+        } catch (_) {}
+      };
+    }
+
+    function renderHostRecordedTexts() {
+      let records = [];
+      try {
+        records = JSON.parse(localStorage.getItem(STORAGE_KEY_TEXTS) || "[]");
+      } catch (_) {
+        records = [];
+      }
+
+      if (!Array.isArray(records) || records.length === 0) {
+        emptyNote.style.display = "block";
+        return;
+      }
+
+      const stageW = stage.clientWidth || window.innerWidth;
+      const stageH = stage.clientHeight || (window.innerHeight - 100);
+      let hasAnyText = false;
+
+      records.forEach((item, idx) => {
+        if (!item || typeof item.text !== "string" || !item.text.trim()) return;
+        hasAnyText = true;
+
+        const el = document.createElement("div");
+        el.className = "prologue-recall-item";
+        el.textContent = item.text;
+
+        const rawX = typeof item.x === "number"
+          ? item.x
+          : 36 + Math.random() * Math.max(40, stageW - 360);
+        const rawY = typeof item.y === "number"
+          ? item.y
+          : 36 + Math.random() * Math.max(40, stageH - 100);
+
+        const x = Math.max(24, Math.min(Math.max(40, stageW - 360), rawX));
+        const y = Math.max(24, Math.min(Math.max(40, stageH - 60), rawY));
+
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (el.classList.contains("dismissed")) return;
+          el.classList.add("dismissed");
+          setTimeout(() => el.remove(), 700);
+        });
+
+        stage.appendChild(el);
+
+        setTimeout(() => {
+          if (!el.classList.contains("dismissed")) {
+            el.classList.add("visible");
+          }
+        }, 120 + idx * 140);
+      });
+
+      if (!hasAnyText) {
+        emptyNote.style.display = "block";
+      }
+    }
+
+    // 커서 동선을 따라 부드럽게 뭉친 채 짧게 늘어지는 세그먼트 생성
+    function spawnSmoothTrailSegment(x, y, vx, vy) {
+      if (!isTrailAndMonitorActive()) return;
+
+      const particle = document.createElement("div");
+      particle.className = "cursor-glow-particle";
+
+      const speed = Math.hypot(vx, vy);
+      const angleDeg = speed > 0.15
+        ? (Math.atan2(vy, vx) * 180) / Math.PI
+        : 0;
+
+      // 이전보다 짧게 늘어나도록 길이와 두께 설정
+      const baseLen = Math.min(72, 22 + speed * 1.35);
+      const thickness = Math.max(5, Math.min(11, 8.8 - speed * 0.03));
+
+      particle.style.width = `${baseLen}px`;
+      particle.style.height = `${thickness}px`;
+      particle.style.left = `${x}px`;
+      particle.style.top = `${y}px`;
+      particle.style.opacity = "0.68";
+      particle.style.transform =
+        `translate(-50%, -50%) rotate(${angleDeg.toFixed(1)}deg) scaleX(1) scaleY(1)`;
+
+      cursorGlowLayer.appendChild(particle);
+
+      const normX = speed > 0.15 ? vx / speed : 0;
+      const normY = speed > 0.15 ? vy / speed : 0;
+
+      activeParticles.push({
+        el: particle,
+        x,
+        y,
+        driftVx: -normX * (0.28 + Math.min(1.1, speed * 0.02)),
+        driftVy: -normY * (0.28 + Math.min(1.1, speed * 0.02)),
+        angleDeg,
+        bornAt: performance.now(),
+        life: 950,
+      });
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          particle.style.opacity = "0";
+        });
+      });
+    }
+
+    function updateStretchedParticles(now) {
+      if (isTrailAndMonitorActive()) {
+        for (let i = activeParticles.length - 1; i >= 0; i--) {
+          const p = activeParticles[i];
+          const age = now - p.bornAt;
+          if (age >= p.life) {
+            p.el.remove();
+            activeParticles.splice(i, 1);
+            continue;
+          }
+
+          const progress = age / p.life;
+          p.x += p.driftVx;
+          p.y += p.driftVy;
+          p.driftVx *= 0.965;
+          p.driftVy *= 0.965;
+
+          const stretchX = 1 + progress * 0.72;
+          const compressY = Math.max(0.45, 1 - progress * 0.42);
+
+          p.el.style.left = `${p.x}px`;
+          p.el.style.top = `${p.y}px`;
+          p.el.style.transform =
+            `translate(-50%, -50%) rotate(${p.angleDeg.toFixed(1)}deg) ` +
+            `scaleX(${stretchX.toFixed(2)}) scaleY(${compressY.toFixed(2)})`;
+        }
+      }
+      requestAnimationFrame(updateStretchedParticles);
+    }
+    requestAnimationFrame(updateStretchedParticles);
+
+    window.addEventListener("pointermove", (e) => {
+      prevPointerPos = { ...pointerPos };
+      pointerPos = { x: e.clientX, y: e.clientY };
+      pointerVel = {
+        vx: pointerPos.x - prevPointerPos.x,
+        vy: pointerPos.y - prevPointerPos.y,
+      };
+
+      if (!isTrailAndMonitorActive()) return;
+
+      const now = performance.now();
+      if (now - lastSpawnTime > 16) {
+        lastSpawnTime = now;
+        spawnSmoothTrailSegment(e.clientX, e.clientY, pointerVel.vx, pointerVel.vy);
+      }
+    });
+
+    function showMonitorAfterTenSeconds() {
+      document.body.classList.remove("phase-trail");
+      document.body.classList.add("phase-monitor");
+
+      crtMonitorImg.classList.remove("revealed");
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          crtMonitorImg.classList.add("revealed");
+        });
+      });
+    }
+
+    function startAfterButtonSequence() {
+      if (sequenceStarted) return;
+      sequenceStarted = true;
+
+      document.body.classList.add("phase-trail");
+      spawnSmoothTrailSegment(pointerPos.x, pointerPos.y, pointerVel.vx, pointerVel.vy);
+
+      clearTimeout(trailTimeout);
+      trailTimeout = setTimeout(showMonitorAfterTenSeconds, TRAIL_DURATION_MS);
+    }
+
+    reallyBtn.addEventListener("click", startAfterButtonSequence);
+    storyBtn.addEventListener("click", startAfterButtonSequence);
+
+    crtMonitorImg.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!document.body.classList.contains("phase-monitor")) return;
+
+      document.body.classList.remove("phase-monitor");
+      document.body.classList.add("phase-ending");
+      monitorStage.style.display = "none";
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          endingGlowText.classList.add("visible");
+        });
+      });
+    });
+
+    removeWhiteBackgroundFromMonitor();
+    renderHostRecordedTexts();
+  </script>
+</body>
+</html>
